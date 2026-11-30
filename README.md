@@ -49,3 +49,6 @@ En esta entrega WattControl simula una semana completa (7 días x 24 horas) del 
 0. Salir
 
 Para ver el reporte primero hay que correr la opción 3.
+
+### Video de la EA3
+https://drive.google.com/file/d/1HIIPFllKHkWpMB06PlXtjUl07y5bZuFr/view?usp=sharing
