@@ -357,6 +357,16 @@ private:
     // ASOCIACION: el negocio conoce al mercado y le pide datos
     Mercado* mercado;
 
+    // MATRICES de la ultima semana simulada: costo de cada hora (COP).
+    // costos = con gestor; costosSin = sin gestor (las 3 cargas siempre encendidas)
+    float costos[DIAS_SEMANA][HORAS_DIA];
+    float costosSin[DIAS_SEMANA][HORAS_DIA];
+    // Por cada carga: horas de uso en la semana y dias que cumplio su minimo
+    int horasSemana[MAX_CARGAS];
+    int diasCumplidos[MAX_CARGAS];
+    int horasSimuladas, fallas, emergencias;
+    bool haySemana;
+
     // Decide que cargas se encienden en una hora (reglas 1 a 6).
     // Devuelve en excedio si hubo que aplicar la regla 6
     void decidir(int hora, float precio, float embalses, bool decision[], bool &excedio) {
@@ -383,12 +393,36 @@ private:
         }
     }
 
+    // Deja solo la carga critica encendida (falla de lectura) y devuelve el costo de la hora
+    float soloCritica(float precio) {
+        float costoFalla = 0;
+        for (int i = 0; i < numCargas; i++) {
+            if (i == INDICE_CRITICA) {
+                cargas[i]->encender();
+                costoFalla += cargas[i]->costoHora(precio);
+                medidor.acumular(cargas[i]->getPotencia(), precio);
+            } else {
+                cargas[i]->apagar();
+            }
+        }
+        return costoFalla;
+    }
+
+    // Costo con gestor de un dia (suma de sus 24 horas)
+    float costoDia(int dia) { return costo(costos[dia], HORAS_DIA); }
+    // Costo sin gestor de un dia
+    float costoDiaSin(int dia) { return costo(costosSin[dia], HORAS_DIA); }
+
 public:
     Negocio(string n, string r, Mercado* m) {
         nombre = n;
         responsable = r;
         mercado = m;
         numCargas = 0;
+        horasSimuladas = 0;
+        fallas = 0;
+        emergencias = 0;
+        haySemana = false;
     }
 
     // Agrega una carga ya creada afuera (agregacion)
@@ -398,6 +432,8 @@ public:
             numCargas++;
         }
     }
+
+    bool hayResultados() { return haySemana; }
 
     void mostrar() {
         cout << "Negocio " << nombre << " | responsable " << responsable
@@ -424,6 +460,89 @@ public:
         }
     }
 
+    // Opcion 3: simula la semana real (7 dias x 24 horas) con dos for anidados,
+    // con gestor y sin gestor
+    void simularSemana() {
+        // Todo empieza de nuevo
+        medidor.reiniciar();
+        horasSimuladas = 0;
+        fallas = 0;
+        emergencias = 0;
+        for (int i = 0; i < numCargas; i++) {
+            horasSemana[i] = 0;
+            diasCumplidos[i] = 0;
+        }
+        for (int d = 0; d < DIAS_SEMANA; d++) {
+            for (int h = 0; h < HORAS_DIA; h++) {
+                costos[d][h] = 0;
+                costosSin[d][h] = 0;
+            }
+        }
+
+        // Potencia de todas las cargas juntas (escenario sin gestor)
+        float potenciaTotal = 0;
+        for (int i = 0; i < numCargas; i++) potenciaTotal += cargas[i]->getPotencia();
+
+        // DOS FOR ANIDADOS: el de afuera recorre los 7 dias (filas) y el de adentro las 24 horas (columnas)
+        for (int d = 0; d < DIAS_SEMANA; d++) {
+            bool emergencia = false;
+            for (int i = 0; i < numCargas; i++) cargas[i]->reiniciar();
+
+            for (int h = 0; h < HORAS_DIA; h++) {
+                // ASOCIACION: el negocio le pide los datos al mercado
+                float precio = mercado->precio(d, h);
+                float embalses = mercado->nivelEmbalses();
+
+                // break: emergencia de racionamiento -> termina el dia
+                if (precio > PRECIO_EMERGENCIA && embalses < NIVEL_ALERTA_EMBALSES) {
+                    emergencia = true;
+                    break;
+                }
+                horasSimuladas++;
+
+                // Sin gestor: las tres cargas encendidas toda la hora
+                costosSin[d][h] = costo(potenciaTotal, precio);
+
+                // continue: falla la lectura del precio -> solo funciona la carga critica
+                if (rand() % FALLA_CADA == 0) {
+                    costos[d][h] = soloCritica(precio);
+                    fallas++;
+                    continue;
+                }
+
+                // Con gestor: cada carga decide (polimorfismo) y se aplica la regla 6
+                bool decision[MAX_CARGAS];
+                bool excedio;
+                decidir(h, precio, embalses, decision, excedio);
+
+                float kwHora = 0;
+                float costoHora = 0;
+                for (int i = 0; i < numCargas; i++) {
+                    if (decision[i]) cargas[i]->encender();
+                    else cargas[i]->apagar();
+                    if (cargas[i]->estaEncendida()) kwHora += cargas[i]->getPotencia();
+                    costoHora += cargas[i]->costoHora(precio);
+                }
+                // El medidor acumula los kWh y el costo de la hora
+                medidor.acumular(kwHora, precio);
+                costos[d][h] = costoHora;
+            }
+
+            // Al cerrar el dia: horas de uso y si cada carga cumplio su minimo
+            for (int i = 0; i < numCargas; i++) {
+                horasSemana[i] += cargas[i]->getHorasUso();
+                if (cargas[i]->cumpleMinimo()) diasCumplidos[i]++;
+            }
+
+            if (emergencia) {
+                emergencias++;
+                cout << "  " << NOMBRES_DIAS[d] << ": EMERGENCIA DE RACIONAMIENTO, se corta el dia" << endl;
+            }
+        }
+        haySemana = true;
+        cout << "Semana simulada." << endl;
+    }
+
 };
 
 // =============================================================
@@ -433,6 +552,7 @@ void mostrarMenu() {
     cout << endl << "===== WattControl v3 =====" << endl;
     cout << "1. Ingresar lectura manual (hora, precio, embalses)" << endl;
     cout << "2. Evaluar decision de cada carga" << endl;
+    cout << "3. Simular la semana real (7 dias x 24 horas)" << endl;
     cout << "0. Salir" << endl;
 }
 
@@ -503,6 +623,9 @@ int main() {
         case 2:
             cout << "Hora " << hora << " | precio " << precio << " | embalses " << embalses << " %" << endl;
             negocio.evaluar(hora, precio, embalses);
+            break;
+        case 3:
+            negocio.simularSemana();
             break;
         case 0:
             cout << "Hasta luego." << endl;
