@@ -25,3 +25,6 @@ según el precio de la energía, la hora pico y el nivel de los embalses.
 - Asociación: Negocio usa un Mercado.
 
 Diagrama: `diagrama_clases.png` (editable en `diagrama_clases_wattcontrol.drawio`).
+
+## Video de la EA2
+https://drive.google.com/file/d/11PnVs8eGWBztPJNwDCRzV3fKmNj9Xv2y/view?usp=sharing
