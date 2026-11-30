@@ -443,6 +443,36 @@ public:
         }
     }
 
+    // Costo con gestor de toda la semana (suma de los 7 dias)
+    float costoSemana() {
+        float porDia[DIAS_SEMANA];
+        for (int d = 0; d < DIAS_SEMANA; d++) porDia[d] = costoDia(d);
+        return costo(porDia, DIAS_SEMANA);
+    }
+
+    // Costo sin gestor de toda la semana
+    float costoSemanaSin() {
+        float porDia[DIAS_SEMANA];
+        for (int d = 0; d < DIAS_SEMANA; d++) porDia[d] = costoDiaSin(d);
+        return costo(porDia, DIAS_SEMANA);
+    }
+
+    // Dia (0 a 6) con el mayor costo con gestor
+    int diaMasCaro() {
+        float porDia[DIAS_SEMANA];
+        for (int d = 0; d < DIAS_SEMANA; d++) porDia[d] = costoDia(d);
+        return posicionMayor(porDia, DIAS_SEMANA);
+    }
+
+    // Posicion (dia x 24 + hora) de la hora con el mayor costo con gestor
+    int horaMasCara() {
+        float plano[DIAS_SEMANA * HORAS_DIA];
+        for (int d = 0; d < DIAS_SEMANA; d++) {
+            for (int h = 0; h < HORAS_DIA; h++) plano[d * HORAS_DIA + h] = costos[d][h];
+        }
+        return posicionMayor(plano, DIAS_SEMANA * HORAS_DIA);
+    }
+
     // Opcion 2: que haria cada carga con una lectura (hora, precio, embalses)
     void evaluar(int hora, float precio, float embalses) {
         bool decision[MAX_CARGAS];
@@ -540,9 +570,50 @@ public:
             }
         }
         haySemana = true;
-        cout << "Semana simulada." << endl;
+        cout << "Semana simulada. Vea el reporte con la opcion 4." << endl;
     }
 
+    // Opcion 4: reporte semanal
+    void reporte() {
+        float costoCon = costoSemana();
+        float costoSin = costoSemanaSin();
+        float ahorro = costoSin - costoCon;
+        int posDia = diaMasCaro();
+        int posHora = horaMasCara();
+        int posPrecio = mercado->horaMasCaraPrecio();
+
+        cout << fixed << setprecision(0);
+        cout << "===== REPORTE SEMANAL: " << nombre << " (responsable " << responsable << ") =====" << endl;
+        cout << setw(8) << "Dia" << setw(12) << "Precio prom" << setw(14) << "Con gestor"
+             << setw(14) << "Sin gestor" << setw(12) << "Ahorro" << endl;
+        for (int d = 0; d < DIAS_SEMANA; d++) {
+            cout << setw(8) << NOMBRES_DIAS[d] << setw(12) << mercado->promedioDia(d)
+                 << setw(14) << costoDia(d) << setw(14) << costoDiaSin(d)
+                 << setw(12) << costoDiaSin(d) - costoDia(d) << endl;
+        }
+        cout << "Horas simuladas: " << horasSimuladas << " de " << DIAS_SEMANA * HORAS_DIA
+             << " | fallas de lectura: " << fallas << " | dias con emergencia: " << emergencias << endl;
+        cout << "Dia mas caro (con gestor): " << NOMBRES_DIAS[posDia] << " ($" << costoDia(posDia) << ")" << endl;
+        cout << "Hora mas cara (con gestor): " << NOMBRES_DIAS[posHora / HORAS_DIA] << " a las "
+             << posHora % HORAS_DIA << " h ($" << costos[posHora / HORAS_DIA][posHora % HORAS_DIA] << ")" << endl;
+        cout << "Hora con la energia mas cara: " << NOMBRES_DIAS[posPrecio / HORAS_DIA] << " a las "
+             << posPrecio % HORAS_DIA << " h ($" << mercado->precio(posPrecio / HORAS_DIA, posPrecio % HORAS_DIA)
+             << " /kWh)" << endl;
+        cout << "Energia de la semana: " << medidor.getKWh() << " kWh" << endl;
+        cout << "Costo semanal con gestor: $" << costoCon << endl;
+        cout << "Costo semanal sin gestor: $" << costoSin << endl;
+        cout << "Ahorro semanal:           $" << ahorro;
+        if (costoSin > 0) cout << " (" << setprecision(1) << ahorro / costoSin * 100 << " %)";
+        cout << setprecision(0) << endl;
+        cout << "Ahorro mensual (x" << SEMANAS_MES << "):      $" << ahorro * SEMANAS_MES << endl;
+        // Dias en que cada aplazable cumplio sus horas minimas
+        for (int i = 0; i < numCargas; i++) {
+            if (i == INDICE_CRITICA) continue;
+            cout << "  " << setw(12) << left << cargas[i]->getNombre() << right
+                 << "cumplio sus horas minimas " << diasCumplidos[i] << " de " << DIAS_SEMANA
+                 << " dias (" << horasSemana[i] << " h en la semana)" << endl;
+        }
+    }
 };
 
 // =============================================================
@@ -553,6 +624,7 @@ void mostrarMenu() {
     cout << "1. Ingresar lectura manual (hora, precio, embalses)" << endl;
     cout << "2. Evaluar decision de cada carga" << endl;
     cout << "3. Simular la semana real (7 dias x 24 horas)" << endl;
+    cout << "4. Ver el reporte semanal" << endl;
     cout << "0. Salir" << endl;
 }
 
@@ -626,6 +698,10 @@ int main() {
             break;
         case 3:
             negocio.simularSemana();
+            break;
+        case 4:
+            if (negocio.hayResultados()) negocio.reporte();
+            else cout << "Primero simule la semana con la opcion 3." << endl;
             break;
         case 0:
             cout << "Hasta luego." << endl;
