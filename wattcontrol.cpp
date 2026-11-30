@@ -12,6 +12,8 @@
 #include <string>
 // cstdlib: rand() y srand()
 #include <cstdlib>
+// cctype: isalpha() y isupper() para validar textos
+#include <cctype>
 
 using namespace std;
 
@@ -69,6 +71,8 @@ const int HORA_MIN = 0;
 const int HORA_MAX = 23;
 const float EMBALSE_PORC_MIN = 0;
 const float EMBALSE_PORC_MAX = 100;
+// Reglas de los textos (nombre del negocio y del responsable)
+const int LETRAS_MINIMAS = 3;
 // Meses de 4 semanas: para proyectar el ahorro mensual
 const int SEMANAS_MES = 4;
 // Dias de la semana real (XM, 21 al 27 de septiembre de 2026)
@@ -104,6 +108,42 @@ int posicionMayor(float valores[], int n) {
         if (valores[i] > valores[mayor]) mayor = i;
     }
     return mayor;
+}
+
+// Valida un texto con las funciones de string: devuelve true si es valido;
+// si no, deja en motivo la razon del rechazo
+bool textoValido(string texto, string &motivo) {
+    // empty(): que no este vacio
+    if (texto.empty()) {
+        motivo = "No puede estar vacio.";
+        return false;
+    }
+    // at(0): la primera letra debe ser mayuscula
+    if (!isupper((unsigned char)texto.at(0))) {
+        motivo = "Debe empezar con mayuscula.";
+        return false;
+    }
+    // length() y at(i): minimo LETRAS_MINIMAS letras
+    int letras = 0;
+    for (int i = 0; i < (int)texto.length(); i++) {
+        if (isalpha((unsigned char)texto.at(i))) letras++;
+    }
+    if (letras < LETRAS_MINIMAS) {
+        motivo = "Debe tener minimo " + to_string(LETRAS_MINIMAS) + " letras.";
+        return false;
+    }
+    return true;
+}
+
+// Pide un texto por consola hasta que sea valido
+string pedirTexto(string pregunta) {
+    string texto, motivo;
+    do {
+        cout << pregunta;
+        getline(cin, texto);
+        if (!textoValido(texto, motivo)) cout << "  Texto invalido. " << motivo << endl;
+    } while (!textoValido(texto, motivo));
+    return texto;
 }
 
 // Pide un numero y repite si el usuario escribe letras
@@ -429,9 +469,9 @@ void leerLectura(int &hora, float &precio, float &embalses) {
 int main() {
     srand(SEMILLA);
 
-    // Datos del negocio (en la etapa 2 se piden y se validan)
-    string nombreNegocio = NOMBRE_NEGOCIO;
-    string nombreResponsable = "Jose Luis Alzate Quiroz";
+    // Datos del negocio, validados con las funciones de string
+    string nombreNegocio = pedirTexto("Nombre del negocio (ej. " + NOMBRE_NEGOCIO + "): ");
+    string nombreResponsable = pedirTexto("Nombre del responsable: ");
 
     // El mercado existe por su cuenta
     Mercado mercado;
