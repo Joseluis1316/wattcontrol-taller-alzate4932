@@ -1,5 +1,6 @@
 // =============================================================
-// WattControl v2 - Gestor de energia de un negocio (El Nino 2026)
+// WattControl v3 - Gestor de energia de un negocio (El Nino 2026)
+// Evidencia 3: una semana real con funciones, sobrecarga y matrices
 // Negocio: TALLER DE MECANIZADO (ultimo digito 2 - 3)
 // =============================================================
 // --- Librerias --------------------------------------------------------------
@@ -7,7 +8,7 @@
 #include <iostream>
 // iomanip: setw y setprecision
 #include <iomanip>
-// string: el tipo string
+// string: el tipo string y sus funciones (empty, length, at)
 #include <string>
 // cstdlib: rand() y srand()
 #include <cstdlib>
@@ -17,9 +18,11 @@ using namespace std;
 // --- Directivas del preprocesador -------------------------------------------
 // Horas de la simulacion: un dia
 #define HORAS_DIA 24
+// Dias de la semana real
+#define DIAS_SEMANA 7
 // Cuantas cargas tiene el negocio: 1 critica + 2 aplazables
 #define MAX_CARGAS 3
-// Semilla de rand(): misma semilla, mismos precios
+// Semilla de rand(): misma semilla, mismos embalses y fallas
 #define SEMILLA 7
 
 // =============================================================
@@ -39,7 +42,8 @@ const float POTENCIA_APLAZABLE_2 = 3.0;
 const float POTENCIA_CONTRATADA = 10.0;
 // COP/kWh: si el precio pasa de aqui, la energia esta cara
 const float PRECIO_CARO = 750.0;
-// Horas minimas de funcionamiento al dia de cada aplazable (justificar en el PDF)
+// Horas minimas de funcionamiento al dia de cada aplazable
+// Torno CNC: 6 h (3/4 de un turno de 8 h). Compresor: 4 h (apoyo intermitente)
 const int HORAS_MIN_APLAZABLE_1 = 6;
 const int HORAS_MIN_APLAZABLE_2 = 4;
 
@@ -65,13 +69,54 @@ const int HORA_MIN = 0;
 const int HORA_MAX = 23;
 const float EMBALSE_PORC_MIN = 0;
 const float EMBALSE_PORC_MAX = 100;
-// Numero de franjas horarias del Mercado
-const int NUM_FRANJAS = 5;
-// Ultima hora de cada franja: madrugada, manana-mediodia, tarde, pico, noche
-const int FRANJA_FIN[NUM_FRANJAS] = {6, 14, 17, 20, 23};
-// Precio minimo y maximo real de cada franja (COP/kWh, Anexo B, XM 21-27 sep 2026)
-const int PRECIO_MIN[NUM_FRANJAS] = {398, 456, 596, 705, 565};
-const int PRECIO_MAX[NUM_FRANJAS] = {640, 970, 1040, 1612, 970};
+// Meses de 4 semanas: para proyectar el ahorro mensual
+const int SEMANAS_MES = 4;
+// Dias de la semana real (XM, 21 al 27 de septiembre de 2026)
+const string NOMBRES_DIAS[DIAS_SEMANA] = {"Lun 21", "Mar 22", "Mie 23", "Jue 24", "Vie 25", "Sab 26", "Dom 27"};
+
+// =============================================================
+// FUNCIONES PROPIAS (con parametros y valor de retorno)
+// =============================================================
+
+// FUNCION SOBRECARGADA (mismo nombre, parametros distintos)
+// Version 1: costo de UNA hora = kW x precio (COP)
+float costo(float kW, float precio) {
+    return kW * precio;
+}
+
+// Version 2: costo de VARIAS horas = suma de un arreglo de costos (COP)
+float costo(float costos[], int n) {
+    float total = 0;
+    for (int i = 0; i < n; i++) total += costos[i];
+    return total;
+}
+
+// Promedio de los n valores de un arreglo
+float promedio(float valores[], int n) {
+    if (n == 0) return 0;
+    return costo(valores, n) / n;
+}
+
+// Posicion del valor mayor de un arreglo (la primera si hay empate)
+int posicionMayor(float valores[], int n) {
+    int mayor = 0;
+    for (int i = 1; i < n; i++) {
+        if (valores[i] > valores[mayor]) mayor = i;
+    }
+    return mayor;
+}
+
+// Pide un numero y repite si el usuario escribe letras
+float leerNumero(string mensaje) {
+    float numero;
+    cout << mensaje;
+    while (!(cin >> numero)) {
+        cin.clear();
+        cin.ignore(10000, '\n');
+        cout << "  Escriba un numero: ";
+    }
+    return numero;
+}
 
 // =============================================================
 // Clase base abstracta Carga
@@ -112,7 +157,7 @@ public:
 
     void apagar() { encendida = false; }
 
-    // Deja la carga como nueva (para repetir la simulacion)
+    // Deja la carga como nueva (para empezar un dia nuevo)
     void reiniciar() {
         encendida = false;
         horasUso = 0;
@@ -120,7 +165,7 @@ public:
 
     // Costo de esta hora: kW x precio si esta encendida, 0 si no
     float costoHora(float precio) {
-        if (encendida) return potenciaKW * precio;
+        if (encendida) return costo(potenciaKW, precio);
         return 0;
     }
 
@@ -189,7 +234,7 @@ public:
     // Suma una hora de consumo: kW x 1 h = kWh; costo = kWh x precio
     void acumular(float kW, float precio) {
         kWhTotal += kW;
-        costoTotal += kW * precio;
+        costoTotal += costo(kW, precio);
     }
 
     void reiniciar() {
@@ -202,20 +247,56 @@ public:
 };
 
 // =============================================================
-// Mercado: da el precio de cada hora y el nivel de los embalses (asociacion)
+// Mercado: guarda la semana real de precios y da el nivel de los embalses
+// (asociacion: el Negocio lo conoce y le pide datos)
 // =============================================================
 class Mercado {
+private:
+    // MATRIZ de precios reales de bolsa (COP/kWh), XM 21 al 27 de septiembre de 2026
+    // (Anexo B). La fila es el dia (0 = lunes) y la columna es la hora (0 a 23)
+    int PRECIOS[DIAS_SEMANA][HORAS_DIA];
+
 public:
-    // Precio al azar dentro del rango real de la franja de esa hora
-    float precioHora(int hora) {
-        int franja = 0;
-        // Busca la franja: la primera cuya ultima hora no sea menor que la hora
-        while (hora > FRANJA_FIN[franja]) franja++;
-        return PRECIO_MIN[franja] + rand() % (PRECIO_MAX[franja] - PRECIO_MIN[franja] + 1);
+    Mercado() : PRECIOS{
+        // Lun 21
+        {398,398,461,502,502,511,511,502,511,502,511,565,565,565,596,596,753,753,1093,1093,884,753,596,565},
+        // Mar 22
+        {415,415,421,499,499,538,538,510,499,499,538,573,538,573,661,712,1040,712,1611,837,860,712,661,661},
+        // Mie 23
+        {463,465,465,465,465,467,465,467,465,465,465,465,465,465,504,648,656,656,1612,1273,940,656,648,580},
+        // Jue 24
+        {569,569,569,569,569,569,569,569,569,495,569,569,569,569,712,712,712,712,1601,1601,928,712,712,712},
+        // Vie 25
+        {526,526,526,526,526,537,537,642,537,537,537,642,537,970,970,970,970,970,1603,1603,970,970,970,833},
+        // Sab 26
+        {584,584,598,603,603,640,640,603,598,598,598,705,705,705,705,705,705,705,1602,751,705,705,640,598},
+        // Dom 27
+        {456,570,518,609,609,609,570,456,456,456,456,456,456,456,609,609,641,644,890,890,890,817,644,620}
+    } {}
+
+    // Precio real de un dia y una hora (ya no se genera con rand())
+    int precio(int dia, int hora) {
+        return PRECIOS[dia][hora];
+    }
+
+    // Precio promedio de un dia (usa la funcion promedio)
+    float promedioDia(int dia) {
+        float valores[HORAS_DIA];
+        for (int h = 0; h < HORAS_DIA; h++) valores[h] = PRECIOS[dia][h];
+        return promedio(valores, HORAS_DIA);
+    }
+
+    // Posicion (dia x 24 + hora) de la hora con el precio de bolsa mas alto
+    int horaMasCaraPrecio() {
+        float plano[DIAS_SEMANA * HORAS_DIA];
+        for (int d = 0; d < DIAS_SEMANA; d++) {
+            for (int h = 0; h < HORAS_DIA; h++) plano[d * HORAS_DIA + h] = PRECIOS[d][h];
+        }
+        return posicionMayor(plano, DIAS_SEMANA * HORAS_DIA);
     }
 
     // Nivel de los embalses (%) al azar entre EMBALSE_MIN y EMBALSE_MAX
-    float nivelEmbalses(int hora) {
+    float nivelEmbalses() {
         return EMBALSE_MIN + rand() % (EMBALSE_MAX - EMBALSE_MIN + 1);
     }
 };
@@ -225,8 +306,9 @@ public:
 // =============================================================
 class Negocio {
 private:
-    // Nombre del negocio
+    // Nombre del negocio y del responsable (validados al iniciar)
     string nombre;
+    string responsable;
     // COMPOSICION: el medidor nace y muere con el negocio
     Medidor medidor;
     // AGREGACION: punteros a Carga; las cargas se crean afuera
@@ -234,11 +316,6 @@ private:
     int numCargas;
     // ASOCIACION: el negocio conoce al mercado y le pide datos
     Mercado* mercado;
-
-    // Resultados de la ultima simulacion (para la opcion 4)
-    float costoSin;
-    int horasSimuladas, fallas;
-    bool emergencia, produccionIncompleta;
 
     // Decide que cargas se encienden en una hora (reglas 1 a 6).
     // Devuelve en excedio si hubo que aplicar la regla 6
@@ -267,15 +344,11 @@ private:
     }
 
 public:
-    Negocio(string n, Mercado* m) {
+    Negocio(string n, string r, Mercado* m) {
         nombre = n;
+        responsable = r;
         mercado = m;
         numCargas = 0;
-        costoSin = 0;
-        horasSimuladas = 0;
-        fallas = 0;
-        emergencia = false;
-        produccionIncompleta = false;
     }
 
     // Agrega una carga ya creada afuera (agregacion)
@@ -287,7 +360,8 @@ public:
     }
 
     void mostrar() {
-        cout << "Negocio " << nombre << " | potencia contratada " << POTENCIA_CONTRATADA << " kW" << endl;
+        cout << "Negocio " << nombre << " | responsable " << responsable
+             << " | potencia contratada " << POTENCIA_CONTRATADA << " kW" << endl;
         for (int i = 0; i < numCargas; i++) {
             cout << "  " << cargas[i]->getNombre() << " (" << cargas[i]->getPotencia() << " kW)" << endl;
         }
@@ -310,117 +384,54 @@ public:
         }
     }
 
-    // Opcion 3: simula 24 horas, con gestor y sin gestor
-    void simularDia() {
-        // Todo empieza de nuevo
-        medidor.reiniciar();
-        for (int i = 0; i < numCargas; i++) cargas[i]->reiniciar();
-        costoSin = 0;
-        horasSimuladas = 0;
-        fallas = 0;
-        emergencia = false;
-        produccionIncompleta = false;
-
-        // Potencia de todas las cargas juntas (escenario sin gestor)
-        float potenciaTotal = 0;
-        for (int i = 0; i < numCargas; i++) potenciaTotal += cargas[i]->getPotencia();
-
-        cout << fixed << setprecision(0);
-        cout << setw(5) << "Hora" << setw(8) << "Precio" << setw(8) << "Embal";
-        for (int i = 0; i < numCargas; i++) cout << setw(13) << cargas[i]->getNombre();
-        cout << setw(9) << "Costo" << endl;
-
-        for (int h = 0; h < HORAS_DIA; h++) {
-            // ASOCIACION: el negocio le pide los datos al mercado
-            float precio = mercado->precioHora(h);
-            float embalses = mercado->nivelEmbalses(h);
-
-            // break: emergencia de racionamiento -> termina la simulacion
-            if (precio > PRECIO_EMERGENCIA && embalses < NIVEL_ALERTA_EMBALSES) {
-                cout << setw(5) << h << setw(8) << precio << setw(8) << embalses
-                     << "  EMERGENCIA DE RACIONAMIENTO: se detiene la simulacion" << endl;
-                emergencia = true;
-                break;
-            }
-            horasSimuladas++;
-
-            // Sin gestor: las tres cargas encendidas toda la hora
-            costoSin += potenciaTotal * precio;
-
-            // continue: falla la lectura del precio -> solo funciona la carga critica
-            if (rand() % FALLA_CADA == 0) {
-                float costoFalla = 0;
-                for (int i = 0; i < numCargas; i++) {
-                    if (i == INDICE_CRITICA) {
-                        cargas[i]->encender();
-                        costoFalla += cargas[i]->costoHora(precio);
-                        medidor.acumular(cargas[i]->getPotencia(), precio);
-                    } else {
-                        cargas[i]->apagar();
-                    }
-                }
-                fallas++;
-                cout << setw(5) << h << setw(8) << "--" << setw(8) << embalses
-                     << "  falla de lectura: solo la critica ($" << costoFalla << ")" << endl;
-                continue;
-            }
-
-            // Con gestor: cada carga decide (polimorfismo) y se aplica la regla 6
-            bool decision[MAX_CARGAS];
-            bool excedio;
-            decidir(h, precio, embalses, decision, excedio);
-
-            float kwHora = 0;
-            float costoHora = 0;
-            cout << setw(5) << h << setw(8) << precio << setw(8) << embalses;
-            for (int i = 0; i < numCargas; i++) {
-                if (decision[i]) cargas[i]->encender();
-                else cargas[i]->apagar();
-                if (cargas[i]->estaEncendida()) kwHora += cargas[i]->getPotencia();
-                costoHora += cargas[i]->costoHora(precio);
-                cout << setw(13) << (cargas[i]->estaEncendida() ? "ON" : "off");
-            }
-            // El medidor acumula los kWh y el costo de la hora
-            medidor.acumular(kwHora, precio);
-            cout << setw(9) << costoHora;
-            if (excedio) cout << "  ALERTA: supera potencia contratada";
-            cout << endl;
-        }
-
-        // Horas minimas: si alguna carga no las cumplio, produccion incompleta
-        for (int i = 0; i < numCargas; i++) {
-            if (!cargas[i]->cumpleMinimo()) produccionIncompleta = true;
-        }
-        if (produccionIncompleta) cout << "ALERTA: produccion incompleta" << endl;
-        cout << "Simulacion terminada. Vea el resumen con la opcion 4." << endl;
-    }
-
-    // Opcion 4: resumen y ahorro
-    void resumen() {
-        float costoCon = medidor.getCosto();
-        cout << fixed << setprecision(0);
-        cout << "Negocio " << nombre << endl;
-        cout << "Horas simuladas: " << horasSimuladas << " de " << HORAS_DIA
-             << " | fallas de lectura: " << fallas << endl;
-        if (emergencia) cout << "Hubo emergencia de racionamiento: la simulacion se detuvo." << endl;
-        for (int i = 0; i < numCargas; i++) {
-            cout << "  " << setw(12) << left << cargas[i]->getNombre() << right
-                 << cargas[i]->getHorasUso() << " h, "
-                 << cargas[i]->getHorasUso() * cargas[i]->getPotencia() << " kWh" << endl;
-        }
-        cout << "Energia total: " << medidor.getKWh() << " kWh" << endl;
-        cout << "Costo con gestor: $" << costoCon << endl;
-        cout << "Costo sin gestor: $" << costoSin << endl;
-        cout << "Ahorro:           $" << costoSin - costoCon;
-        if (costoSin > 0) cout << " (" << setprecision(1) << (costoSin - costoCon) / costoSin * 100 << " %)";
-        cout << endl;
-        if (produccionIncompleta) cout << "ALERTA: produccion incompleta" << endl;
-    }
 };
 
-// main: el programa empieza aqui
+// =============================================================
+// Funciones del menu (para que main quede corto)
+// =============================================================
+void mostrarMenu() {
+    cout << endl << "===== WattControl v3 =====" << endl;
+    cout << "1. Ingresar lectura manual (hora, precio, embalses)" << endl;
+    cout << "2. Evaluar decision de cada carga" << endl;
+    cout << "0. Salir" << endl;
+}
+
+// Lee la opcion del menu; si no es un numero devuelve -1
+int leerOpcion() {
+    int opcion;
+    cout << "Opcion: ";
+    if (!(cin >> opcion)) {
+        cin.clear();
+        cin.ignore(10000, '\n');
+        opcion = -1;
+    }
+    return opcion;
+}
+
+// Opcion 1: pide hora, precio y embalses con validacion (do-while)
+void leerLectura(int &hora, float &precio, float &embalses) {
+    do {
+        hora = (int)leerNumero("Hora (" + to_string(HORA_MIN) + " a " + to_string(HORA_MAX) + "): ");
+        if (hora < HORA_MIN || hora > HORA_MAX) cout << "  Hora invalida." << endl;
+    } while (hora < HORA_MIN || hora > HORA_MAX);
+    do {
+        precio = leerNumero("Precio de bolsa (COP/kWh): ");
+        if (precio <= 0) cout << "  El precio debe ser mayor que 0." << endl;
+    } while (precio <= 0);
+    do {
+        embalses = leerNumero("Nivel de los embalses (0 a 100 %): ");
+        if (embalses < EMBALSE_PORC_MIN || embalses > EMBALSE_PORC_MAX) cout << "  Embalses invalidos." << endl;
+    } while (embalses < EMBALSE_PORC_MIN || embalses > EMBALSE_PORC_MAX);
+    cout << "Lectura guardada." << endl;
+}
+
+// main: crea los objetos, muestra el menu y llama metodos
 int main() {
     srand(SEMILLA);
+
+    // Datos del negocio (en la etapa 2 se piden y se validan)
+    string nombreNegocio = NOMBRE_NEGOCIO;
+    string nombreResponsable = "Jose Luis Alzate Quiroz";
 
     // El mercado existe por su cuenta
     Mercado mercado;
@@ -429,7 +440,7 @@ int main() {
     CargaAplazable aplazable1(NOMBRE_APLAZABLE_1, POTENCIA_APLAZABLE_1, HORAS_MIN_APLAZABLE_1);
     CargaAplazable aplazable2(NOMBRE_APLAZABLE_2, POTENCIA_APLAZABLE_2, HORAS_MIN_APLAZABLE_2);
     // El negocio conoce al mercado (asociacion)
-    Negocio negocio(NOMBRE_NEGOCIO, &mercado);
+    Negocio negocio(nombreNegocio, nombreResponsable, &mercado);
     // Se le agregan las cargas (agregacion); la critica va primero
     negocio.agregarCarga(&critica);
     negocio.agregarCarga(&aplazable1);
@@ -439,49 +450,19 @@ int main() {
     // Lectura manual: valores de ejemplo
     int hora = 12;
     float precio = 500, embalses = 70;
-    bool haySimulacion = false;
     int opcion;
 
     do {
-        cout << endl << "===== WattControl v2 =====" << endl;
-        cout << "1. Ingresar lectura manual (hora, precio, embalses)" << endl;
-        cout << "2. Evaluar decision de cada carga" << endl;
-        cout << "3. Simular un dia completo (24 h)" << endl;
-        cout << "4. Ver resumen de la ultima simulacion" << endl;
-        cout << "0. Salir" << endl;
-        cout << "Opcion: ";
-        cin >> opcion;
+        mostrarMenu();
+        opcion = leerOpcion();
 
         switch (opcion) {
         case 1:
-            do {
-                cout << "Hora (" << HORA_MIN << " a " << HORA_MAX << "): ";
-                cin >> hora;
-                if (hora < HORA_MIN || hora > HORA_MAX) cout << "  Hora invalida." << endl;
-            } while (hora < HORA_MIN || hora > HORA_MAX);
-            do {
-                cout << "Precio de bolsa (COP/kWh): ";
-                cin >> precio;
-                if (precio <= 0) cout << "  El precio debe ser mayor que 0." << endl;
-            } while (precio <= 0);
-            do {
-                cout << "Nivel de los embalses (" << EMBALSE_PORC_MIN << " a " << EMBALSE_PORC_MAX << " %): ";
-                cin >> embalses;
-                if (embalses < EMBALSE_PORC_MIN || embalses > EMBALSE_PORC_MAX) cout << "  Embalses invalidos." << endl;
-            } while (embalses < EMBALSE_PORC_MIN || embalses > EMBALSE_PORC_MAX);
-            cout << "Lectura guardada." << endl;
+            leerLectura(hora, precio, embalses);
             break;
         case 2:
             cout << "Hora " << hora << " | precio " << precio << " | embalses " << embalses << " %" << endl;
             negocio.evaluar(hora, precio, embalses);
-            break;
-        case 3:
-            negocio.simularDia();
-            haySimulacion = true;
-            break;
-        case 4:
-            if (haySimulacion) negocio.resumen();
-            else cout << "Primero simule un dia con la opcion 3." << endl;
             break;
         case 0:
             cout << "Hasta luego." << endl;
@@ -489,7 +470,7 @@ int main() {
         default:
             cout << "Opcion invalida." << endl;
         }
-        if (opcion != 0) {
+        if (opcion != 0 && opcion != -1) {
             cout << endl << "Presione Enter para continuar...";
             cin.ignore();
             cin.get();
